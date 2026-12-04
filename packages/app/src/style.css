@@ -809,6 +809,11 @@
     column-gap: 0rem;
   }
 
+  /* wide mode: the document column takes all space the rail leaves over */
+  .document-wide .review-layout-grid {
+    grid-template-columns: minmax(0, 1fr) var(--review-rail-width);
+  }
+
   .review-layout-grid > .review-layout-main {
     grid-column: 1;
   }
@@ -817,6 +822,10 @@
     grid-column: 2;
     min-width: 0;
   }
+}
+
+.document-wide .review-layout-grid > .review-layout-main {
+  max-width: none;
 }
 
 .review-layout-grid.review-layout-grid--animating {

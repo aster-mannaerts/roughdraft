@@ -407,6 +407,61 @@ describe("saving/saved status indicator (issue 2 fix)", () => {
     ).toBe("Saved");
   });
 
+  describe("wide document mode", () => {
+    afterEach(() => {
+      localStorage.clear();
+    });
+
+    it("is narrow by default and widens when toggled", async () => {
+      await renderWorkspace();
+
+      const container_ = getByTestId(container, "document-width-container");
+      const toggle = getByTestId(container, "document-wide-mode-toggle");
+      expect(container_.classList.contains("document-wide")).toBe(false);
+      expect(toggle.getAttribute("aria-pressed")).toBe("false");
+
+      await click(toggle);
+
+      expect(container_.classList.contains("document-wide")).toBe(true);
+      expect(toggle.getAttribute("aria-pressed")).toBe("true");
+
+      await click(toggle);
+
+      expect(container_.classList.contains("document-wide")).toBe(false);
+    });
+
+    it("remembers the choice across a fresh mount", async () => {
+      await renderWorkspace();
+      await click(getByTestId(container, "document-wide-mode-toggle"));
+      await act(async () => {
+        root.unmount();
+      });
+      root = createRoot(container);
+
+      await renderWorkspace();
+
+      expect(
+        getByTestId(container, "document-width-container").classList.contains(
+          "document-wide",
+        ),
+      ).toBe(true);
+    });
+
+    it("stays narrow when storage is unavailable", async () => {
+      vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+        throw new Error("denied");
+      });
+
+      await renderWorkspace();
+
+      expect(
+        getByTestId(container, "document-width-container").classList.contains(
+          "document-wide",
+        ),
+      ).toBe(false);
+    });
+  });
+
   it.each([
     ["path", "/Users/me/project/test.md"],
     ["filename", "test.md"],
