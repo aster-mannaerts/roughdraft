@@ -1557,6 +1557,38 @@ describe("PageCard editor integration", () => {
     expect(rendered.container.textContent).toContain("Me");
   });
 
+  it("clicking a comment anchor reveals its comment in the stacked list even if the browser has not synced the caret yet", async () => {
+    // A very fast click (or a tap) can dispatch click before ProseMirror has
+    // read the native caret, so the editor selection stays outside the anchor.
+    // jsdom never moves the caret on click, which models exactly that case.
+    const rendered = await renderPageCard({
+      page: {
+        id: "doc-anchor-click",
+        title: "Doc Anchor Click",
+        content: "Intro {==alpha beta==}{>>Comment body<<} outro",
+      },
+      selected: true,
+    });
+    const anchor = rendered.container.querySelector<HTMLElement>(
+      ".comment-anchor[data-comment-ids]",
+    );
+    expect(anchor).not.toBeNull();
+    expect(
+      queryByTestId(rendered.container, "document-comment-fallback"),
+    ).toBeNull();
+
+    await act(async () => {
+      anchor?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+    await flushReact();
+
+    expect(
+      queryByTestId(rendered.container, "document-comment-fallback")
+        ?.textContent,
+    ).toContain("Comment body");
+  });
+
   it("does not autosave a newly-created empty comment before it is submitted", async () => {
     const rendered = await renderPageCard({
       page: {
