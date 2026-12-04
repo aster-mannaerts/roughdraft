@@ -272,6 +272,26 @@ function findCommentAnchorElement(editor: Editor | null, commentId: string) {
   );
 }
 
+function getAnchorClickSelection(editor: Editor, anchor: HTMLElement) {
+  const from = editor.view.posAtDOM(anchor, 0);
+  const to = editor.view.posAtDOM(anchor, anchor.childNodes.length);
+
+  // The comment mark is not inclusive, so a caret on either edge of the
+  // anchor is outside the comment. Keep the caret strictly inside, and fall
+  // back to selecting the text of a one-character anchor.
+  if (to - from < 2) return { from, to };
+
+  // Prefer the native caret the click just placed, which ProseMirror has not
+  // read yet; clamp it into the anchor.
+  const native = window.getSelection();
+  const clicked =
+    native?.anchorNode && anchor.contains(native.anchorNode)
+      ? editor.view.posAtDOM(native.anchorNode, native.anchorOffset)
+      : from + 1;
+  const caret = Math.min(Math.max(clicked, from + 1), to - 1);
+  return { from: caret, to: caret };
+}
+
 function getAnchorCommentIds(
   editor: Editor | null,
   commentId: string,
@@ -1380,9 +1400,25 @@ const RichTextEditorSurface = memo(function RichTextEditorSurface({
           commentIds,
           selectedCommentIdRef.current,
         );
-        if (nextCommentId) {
-          setSelectedCommentId(nextCommentId);
-        }
+        if (!nextCommentId) return;
+
+        setSelectedCommentId(nextCommentId);
+
+        // ProseMirror only learns about the native caret from an async
+        // selectionchange. A quick click (or tap) can reach this handler first,
+        // and the stacked comment list below 1100px follows the editor
+        // selection, so make sure the selection is inside the clicked anchor.
+        if (getSelectionCommentIds(editor).includes(nextCommentId)) return;
+        const selection = getAnchorClickSelection(editor, anchor);
+        editor.view.dispatch(
+          editor.state.tr.setSelection(
+            TextSelection.create(
+              editor.state.doc,
+              selection.from,
+              selection.to,
+            ),
+          ),
+        );
       };
 
       anchor.addEventListener("mouseenter", handleMouseEnter);

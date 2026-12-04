@@ -5,6 +5,7 @@ import {
   openMarkdownFile,
   readProjectFile,
   removeMarkdownProject,
+  richTextEditor,
   selectRichText,
   writeProjectFile,
 } from "./helpers";
@@ -94,6 +95,35 @@ test.describe("CriticMarkup review flows", () => {
     logE2eEvent("criticmarkup.root-comment-saved", {
       file: "new-comment.md",
     });
+  });
+
+  test("clicking a comment anchor reveals the stacked comment list below 1100px", async ({
+    page,
+  }) => {
+    const filePath = writeProjectFile(
+      projectDir,
+      "anchor-click.md",
+      [
+        "# Anchor Click",
+        "",
+        'This paragraph has {==target text==}{>>Needs detail<<}{id="c1" by="user" at="2026-04-23T18:00:00.000Z"} and keeps going afterwards.',
+        "",
+      ].join("\n"),
+    );
+
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await openMarkdownFile(page, filePath);
+    await expect(richTextEditor(page)).toContainText("target text");
+    await expect(page.getByTestId("document-comment-fallback")).toHaveCount(0);
+
+    // A plain click (no hold time) is what exposed a race between the click
+    // handler and ProseMirror's selection sync in the production build.
+    await richTextEditor(page).getByText("target text").click();
+
+    await expect(page.getByTestId("document-comment-fallback")).toBeVisible();
+    await expect(page.getByTestId("document-comment-fallback")).toContainText(
+      "Needs detail",
+    );
   });
 
   test("animates the document layout when the review rail appears and disappears @smoke", async ({
