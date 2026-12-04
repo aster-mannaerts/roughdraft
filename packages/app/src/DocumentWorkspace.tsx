@@ -7,7 +7,9 @@ import {
   Copy,
   Eye,
   Loader2,
+  Maximize2,
   MessageSquarePlus,
+  Minimize2,
   PencilLine,
   RefreshCcw,
   Upload,
@@ -48,6 +50,7 @@ import {
 import { RobotsHighFiveToy } from "./RobotsHighFiveToy";
 import type { CompleteReviewOptions, Page, StorageBackend } from "./storage";
 import { useReviewLayoutShiftAnimation } from "./useReviewLayoutShiftAnimation";
+import { readWideModePreference, writeWideModePreference } from "./wide-mode";
 
 type DiskChangeState = "clean" | "changed" | "conflict" | "paused";
 type ReviewHandoffState =
@@ -420,6 +423,7 @@ export function DocumentWorkspace({
 }: DocumentWorkspaceProps) {
   const [documentInteractionMode, setDocumentInteractionMode] =
     useState<DocumentInteractionMode>("suggesting");
+  const [wideMode, setWideMode] = useState(readWideModePreference);
   const [saveState, setSaveState] = useState<DocumentSaveState>("saved");
   const [reviewHandoffState, setReviewHandoffState] =
     useState<ReviewHandoffState>("idle");
@@ -654,6 +658,14 @@ export function DocumentWorkspace({
     documentEditorViewMode === "rich-text"
       ? "Switch to code view"
       : "Switch to rich text view";
+  const wideModeToggleLabel = wideMode
+    ? "Use narrow document width"
+    : "Use wide document width";
+  const handleWideModeToggle = () => {
+    const next = !wideMode;
+    setWideMode(next);
+    writeWideModePreference(next);
+  };
   const fileCopyPreviewByAction: Record<FileCopyAction, string> = {
     path: formatFileCopyPreview(
       documentCopyPath ?? activeDocumentPath ?? documentFilenameLabel,
@@ -976,7 +988,14 @@ export function DocumentWorkspace({
           </div>
         </div>
       ) : null}
-      <div className="mx-auto min-h-full max-w-[1080px]">
+      <div
+        data-testid="document-width-container"
+        data-wide={wideMode ? "true" : undefined}
+        className={cn(
+          "mx-auto min-h-full",
+          wideMode ? "document-wide max-w-none" : "max-w-[1080px]",
+        )}
+      >
         {documentPage ? (
           <div
             ref={documentHeaderRef}
@@ -1087,7 +1106,28 @@ export function DocumentWorkspace({
                     </div>
                   </PopoverContent>
                 </Popover>
-                <div className="ml-auto inline-flex h-[1.25rem] shrink-0 items-center">
+                <div className="ml-auto inline-flex h-[1.25rem] shrink-0 items-center gap-1">
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          data-testid="document-wide-mode-toggle"
+                          aria-pressed={wideMode}
+                          aria-label={wideModeToggleLabel}
+                          className="inline-flex h-[1.5rem] items-center rounded-md px-1 text-stone-400 outline-none transition hover:text-stone-500 focus-visible:ring-2 focus-visible:ring-stone-300/70 dark:text-slate-400 dark:hover:text-slate-300 dark:focus-visible:ring-slate-600/70"
+                        >
+                          {wideMode ? (
+                            <Minimize2 className="size-[0.8rem]" />
+                          ) : (
+                            <Maximize2 className="size-[0.8rem]" />
+                          )}
+                        </button>
+                      }
+                      onClick={handleWideModeToggle}
+                    />
+                    <TooltipContent>{wideModeToggleLabel}</TooltipContent>
+                  </Tooltip>
                   <Select<DocumentInteractionMode>
                     value={documentInteractionMode}
                     onValueChange={(value) => {
