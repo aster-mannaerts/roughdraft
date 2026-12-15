@@ -49,27 +49,34 @@ export function decodeRawMarkdownBlock(encoded: string): string {
   }
 }
 
+// The trailing blank line ends the HTML block. Without it, markdown directly
+// below the placeholder is parsed as part of that block and loses its structure.
 function createRawMarkdownBlock(markdown: string): string {
   return `<div ${rawMarkdownBlockAttribute}="${escapeHtml(
     encodeRawMarkdownBlock(markdown),
-  )}"></div>\n`;
+  )}"></div>\n\n`;
 }
 
-function protectRawHtmlBlocks(markdown: string): string {
-  return markdown
-    .replace(
-      /^[ \t]*<details\b[\s\S]*?<\/details>[ \t]*(?:\r?\n|$)/gim,
-      (raw) => createRawMarkdownBlock(raw),
-    )
-    .replace(/^[ \t]*<!--[\s\S]*?-->[ \t]*(?:\r?\n|$)/gm, (raw) =>
-      createRawMarkdownBlock(raw),
-    );
-}
+const closedCodeFence =
+  /^[ \t]*(?:(`{3,})[^`\r\n]*|(~{3,})[^\r\n]*)\r?\n(?:[^\n]*\n)*?[ \t]*(?:\1`*\2~*)[ \t]*(?:\r?\n|$)/;
+const detailsBlock = /^[ \t]*<details\b[\s\S]*?<\/details>[ \t]*(?:\r?\n|$)/;
+const htmlCommentBlock = /^[ \t]*<!--[\s\S]*?-->[ \t]*(?:\r?\n|$)/;
+const indentedCodeAfterList =
+  /^(?:[-*+]|\d+[.)]) [^\r\n]*(?:\r?\n)[ \t]*(?:\r?\n)(?:(?: {4}|\t)[^\r\n]*(?:\r?\n|$))+/;
 
-function protectIndentedCodeAfterLists(markdown: string): string {
-  return markdown.replace(
-    /^(?:[-*+]|\d+[.)]) [^\r\n]*(?:\r?\n)[ \t]*(?:\r?\n)(?:(?: {4}|\t)[^\r\n]*(?:\r?\n|$))+/gm,
-    (raw) => createRawMarkdownBlock(raw),
+const codeFences = new RegExp(closedCodeFence.source, "gm");
+// One left-to-right pass, so the outermost construct wins: a comment inside a
+// code fence stays code, and a fence inside <details> stays part of it.
+const codeFencesAndRawBlocks = new RegExp(
+  [closedCodeFence, detailsBlock, htmlCommentBlock, indentedCodeAfterList]
+    .map((pattern) => pattern.source)
+    .join("|"),
+  "gim",
+);
+
+function protectRawBlocks(markdown: string): string {
+  return markdown.replace(codeFencesAndRawBlocks, (raw) =>
+    /^[ \t]*(?:`{3}|~{3})/.test(raw) ? raw : createRawMarkdownBlock(raw),
   );
 }
 
@@ -82,6 +89,19 @@ function closesCodeSpansInsideCell(cell: string): boolean {
     index = closing;
   }
   return true;
+}
+
+function replaceOutsideCodeFences(
+  markdown: string,
+  replace: (text: string) => string,
+): string {
+  let output = "";
+  let position = 0;
+  for (const match of markdown.matchAll(codeFences)) {
+    output += replace(markdown.slice(position, match.index)) + match[0];
+    position = match.index + match[0].length;
+  }
+  return output + replace(markdown.slice(position));
 }
 
 function codeSpanContainsPipe(value: string): boolean {
@@ -120,7 +140,10 @@ function protectPipeSensitiveTables(markdown: string): string {
     }
 
     const raw = tableLines.join("");
-    const needsProtection = raw.includes("\\|") || codeSpanContainsPipe(raw);
+    // `\|` is a literal pipe, which we can render and write back. After another
+    // backslash it is ambiguous, so keep that table verbatim.
+    const needsProtection =
+      raw.includes("\\\\|") || codeSpanContainsPipe(raw.replaceAll("\\|", ""));
     output.push(needsProtection ? createRawMarkdownBlock(raw) : raw);
     index -= 1;
   }
@@ -129,8 +152,9 @@ function protectPipeSensitiveTables(markdown: string): string {
 }
 
 export function protectRichTextRoundTripMarkdown(markdown: string): string {
-  return protectPipeSensitiveTables(
-    protectIndentedCodeAfterLists(protectRawHtmlBlocks(markdown)),
+  return replaceOutsideCodeFences(
+    protectRawBlocks(markdown),
+    protectPipeSensitiveTables,
   );
 }
 
@@ -429,6 +453,35 @@ export function createTurndownService(): TurndownService {
   });
 
   service.use(tables as Parameters<TurndownService["use"]>[0]);
+  const isMarkdownTable = new WeakMap<HTMLTableElement, boolean>();
+  // The plugin's own cell rule turns a run of pipes into a single escaped pipe.
+  service.addRule("pipeSafeTableCell", {
+    filter(node) {
+      if (node.nodeName !== "TD" && node.nodeName !== "TH") return false;
+
+      const cell = node as HTMLTableCellElement;
+      const table = cell.closest("table");
+      if (!table || cell.colSpan !== 1) return false;
+
+      let supported = isMarkdownTable.get(table);
+      if (supported === undefined) {
+        supported =
+          !tableHasUnsupportedMarkdownContent(table) &&
+          isHeaderTableRow(getFirstTableRow(table));
+        isMarkdownTable.set(table, supported);
+      }
+      return supported;
+    },
+    replacement(content, node) {
+      const prefix = node.previousSibling ? " " : "| ";
+      const text = content
+        .trim()
+        .replace(/\n/g, "<br>")
+        .replaceAll("|", "\\|")
+        .padEnd(3);
+      return `${prefix}${text} |`;
+    },
+  });
   service.use(taskListItems as Parameters<TurndownService["use"]>[0]);
 
   service.addRule("compactListItem", {

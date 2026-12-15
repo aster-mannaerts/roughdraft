@@ -1129,6 +1129,26 @@ function richTextRoundTrip(markdown: string): string {
   return editorStateToCriticMarkdown(doc, comments, { frontmatter });
 }
 
+function renderMarkdown(markdown: string): HTMLElement {
+  const { html } = criticMarkdownToRenderedHtml(markdown);
+  return new DOMParser().parseFromString(html, "text/html").body;
+}
+
+// Rendered markdown has no test ids; its element structure is what we check.
+function renderedTableRows(markdown: string): string[][] {
+  const body = renderMarkdown(markdown);
+  const rows = body.querySelectorAll<HTMLTableRowElement>("tr"); // selector-check-ignore
+  return Array.from(rows, (row) =>
+    Array.from(row.cells, (cell) => cell.textContent ?? ""),
+  );
+}
+
+function renderedBlocks(markdown: string): string[] {
+  const body = renderMarkdown(markdown);
+  const blocks = body.querySelectorAll("h3, p, table"); // selector-check-ignore
+  return Array.from(blocks, (block) => block.tagName.toLowerCase());
+}
+
 describe("Markdown rich-text round-trip regressions", () => {
   it("preserves GFM strikethrough markup", () => {
     const input = "Keep ~~removed~~ and **bold** text.\n";
@@ -1232,5 +1252,122 @@ describe("Markdown rich-text round-trip regressions", () => {
     const input = ["| Key | Value |", "| --- | --- |", row, ""].join("\n");
 
     expect(richTextRoundTrip(input)).toBe(input);
+  });
+
+  it.each([
+    { name: "plain text", cell: "a \\| b", text: "a | b" },
+    { name: "inline code", cell: "`a\\|b`", text: "a|b" },
+    { name: "adjacent pipes", cell: "a \\|\\| b", text: "a || b" },
+  ])("renders and preserves escaped table pipes in $name", ({ cell, text }) => {
+    const input = [
+      "| App | Notes |",
+      "| --- | --- |",
+      `| Foo | ${cell} |`,
+      "",
+    ].join("\n");
+
+    expect(renderedTableRows(input)).toEqual([
+      ["App", "Notes"],
+      ["Foo", text],
+    ]);
+    expect(richTextRoundTrip(input)).toBe(input);
+  });
+
+  it.each([
+    {
+      name: "paragraph",
+      following: ["Paragraph text."],
+      blocks: ["h3", "p"],
+    },
+    {
+      name: "table",
+      following: ["| Key | Val |", "| --- | --- |", "| One | Two |"],
+      blocks: ["h3", "table"],
+    },
+  ])("keeps a heading and $name separate after a protected table across repeated saves", ({
+    following,
+    blocks,
+  }) => {
+    // The unescaped pipe inside the code span keeps this table protected.
+    const input = [
+      "| App | Notes |",
+      "| --- | --- |",
+      "| Foo | `a | b` |",
+      "",
+      "### Next",
+      "",
+      ...following,
+      "",
+    ].join("\n");
+
+    const firstSave = richTextRoundTrip(input);
+    const secondSave = richTextRoundTrip(firstSave);
+
+    expect(secondSave).toBe(firstSave);
+    expect(renderedBlocks(secondSave)).toEqual(blocks);
+  });
+
+  it("keeps a heading and paragraph separate directly after an HTML comment", () => {
+    const input = [
+      "<!-- keep this source note -->",
+      "### Next",
+      "Paragraph text.",
+      "",
+    ].join("\n");
+
+    expect(richTextRoundTrip(input)).toBe(input);
+    expect(renderedBlocks(input)).toEqual(["h3", "p"]);
+  });
+
+  it.each([
+    { name: "an HTML comment", lines: ["<!-- note -->", "<p>x</p>"] },
+    { name: "a details block", lines: ["<details>", "x", "</details>"] },
+    {
+      name: "a protected table",
+      lines: ["| App | Notes |", "| --- | --- |", "| Foo | `a | b` |"],
+    },
+    { name: "a list with indented code", lines: ["- item", "", "    code"] },
+  ])("leaves $name inside a fenced code block unchanged", ({ lines }) => {
+    const input = ["```", ...lines, "```", "", "After", ""].join("\n");
+
+    expect(richTextRoundTrip(input)).toBe(input);
+  });
+
+  it("still protects a details block that contains fenced code", () => {
+    const input = [
+      "<details>",
+      "",
+      "```html",
+      "<!-- note -->",
+      "```",
+      "",
+      "</details>",
+      "",
+    ].join("\n");
+
+    expect(richTextRoundTrip(input)).toBe(input);
+  });
+
+  it("escapes every pipe typed into a table cell", () => {
+    const cell = (type: string, text: string) => ({
+      type,
+      content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+    });
+    const doc = {
+      type: "doc",
+      content: [
+        {
+          type: "table",
+          content: [
+            { type: "tableRow", content: [cell("tableHeader", "Key")] },
+            { type: "tableRow", content: [cell("tableCell", "a || b")] },
+          ],
+        },
+      ],
+    };
+
+    expect(editorStateToCriticMarkdown(doc, new Map())).toBe(
+      "| Key |\n| --- |\n| a \\|\\| b |\n",
+    );
   });
 });
